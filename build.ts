@@ -67,6 +67,7 @@ async function collectRoutes(baseDir: string): Promise<Route[]> {
     } else {
       await visitFile(path, file)
     }
+    await file.close()
   }
   async function visitDir(path: string) {
     const entries = await readdir(path)
