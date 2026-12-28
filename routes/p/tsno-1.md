@@ -175,7 +175,7 @@ project). For comparison, ts-no uses 1.6GB in single core mode and about 1.7GB i
 A lot of the speedups can be explained by this. If you process fewer gigabytes, you finish work faster.
 
 
-### Aren't you just writing C at this point
+## Aren't you just writing C at this point
 Kind of, but also kind of not. The data structures side of our code doesn't look like Javascript at all.
 No one writes code like this. However, if you look at our parser, checker and binder. It looks...pretty
 normal. It doesn't take a huge mental leap to mentally substitute `node.kind` with `kindOf(node)`.
@@ -209,4 +209,51 @@ const EMPTY_LIST = 1 as NodeList<never>
 Most of the compiler just deals with getters and setters, which are typed correctly, even if the
 actual columns store numbers. The type checker code will look very familiar to someone who's worked
 on the typescript compiler. It's almost a line by line port.
+
+## No, really. what's the point of writing this over C?
+I'd be lying if I said anything other than, "Because it amuses me".
+However, throughout this project, I did see a few benefits of writing this low level JS code
+vs writing C.
+
+For one, it's just super nice to not have to deal with the compilation loop. The JIT is compiling
+it to highly optimized C like code, but after I've started the program. I can make small edits
+and the JIT just deals with it.
+
+Another one which I already mentioned is the stricter branded typing of typescript. Overall, ts-no
+has fewer casts in the core logic than ts-6 even. You'd have thought that with everything represented
+as numbers, there would have been casts everywhere but no. Most of the casting is in the ast module
+and the rest of the compiler deals with strong types.
+
+For example, here's the actual `getIfStmtCondition` from ts-no
+
+```js
+export function getIfStmtCondition(n: Node<IfStmt>): Node {
+  return a[n] as Node
+}
+```
+`Node<IfStmt>` is really a `number`. But since we're using this "Phantom" generic parameter,
+there's no way to pass a `Node<CallExpr>` to it. Both are numbers. Both index into the same
+array. However, the meaning of the `a` column is different for both, so it's important that
+we don't mix these up.
+This is correctness is enforced within the ast module.
+
+
+## This is object oriented programming
+One thing that I find fascinating is to distill the essence of various programming styles and separate
+them from superficial syntatic nonsense.
+
+When we went from `node.kind` to `kindOf(node)`. You might not see that as the epitome of OOP.
+However, one of the key principles of OOP is to abstract away storage from access.
+You see, when you're acessing a node's kind through this "getter", you free the insides of the
+node storage from being tied to the object representation. If I wanted to, I can change the
+storage layer back to using objects and the calling side doesn't have to care.
+
+It's just that applying OOP at too fine grained level is a mistake. So, the way I see it, instead
+of the each node kind being its own "Object", we have one big and deep AST object. You can call its
+methods to ask questions about its individual parts but the whole AST has abstracted away that complexity
+from you.
+
+This style of programming is actually known as "Data oriented programming" where you design your
+data structures based on the access patterns instead of based on domain. However, fundamentally,
+I don't see this as something that's at odds with OOP. It's just applied at a different level.
 
