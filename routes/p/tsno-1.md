@@ -4,6 +4,7 @@
 
 > I am completely uninterested in your opinions of what is or is not possible. This is computer science. There aren't restrictions. I can do anything I want. It's just bits. You don't own me.
 > - cnlohr
+
 [Words to live by](https://github.com/cnlohr/rawdrawandroid#why)
 
 This article is a draft that i'm still working on
