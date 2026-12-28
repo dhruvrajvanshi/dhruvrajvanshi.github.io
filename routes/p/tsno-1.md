@@ -1,4 +1,13 @@
 # ts-no: Beating Go with optimized typescript
+
+> A little bit of this also has to do to stick it to all those Luddites on the internet who post "that's impossible" or "you're doing it wrong" ... or other dumb stuff like that.
+
+> I am completely uninterested in your opinions of what is or is not possible. This is computer science. There aren't restrictions. I can do anything I want. It's just bits. You don't own me.
+> - cnlohr
+[Words to live by](https://github.com/cnlohr/rawdrawandroid#why)
+
+This article is a draft that i'm still working on
+
 The Typescript team managed to port tsc to go and got a 10x faster compiler. 2x was from just general single core speedup and the rest from parallelism. Now, impressive as that is, I found it a bit underwhelming. If you've stared at enough JIT output, you know that modern JS engines have state of the art optimizing compilers within them. They are comparable to LLVM and GCC. So, I find no reason why they can't be made to emit faster code.
 
 *But what about parallelism?* You say. *Isn't Javascript single threaded?*
