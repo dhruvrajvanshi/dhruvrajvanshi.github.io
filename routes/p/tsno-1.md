@@ -153,3 +153,50 @@ const child1 = new UInt32Array()
 const child2 = new UInt32Array()
 const child3 = new UInt32Array()
 ```
+
+ts-no's whole schtick is just this. It keeps as much data as possible in flat and dense "columns".
+The upshot of this is that it also uses much less memory. JS engines have to put an object header
+on all JS objects, have a hash map for their properties, etc. You don't have that if you don't
+allocate any objects.
+
+If you parse and bind vscode's source code with ts6, it will use about 6.1GB of memory (it's a huge
+project). For comparison, ts-no uses 1.6GB in single core mode and about 1.7GB in multicore mode.
+
+A lot of the speedups can be explained by this. If you process fewer gigabytes, you finish work faster.
+
+
+### Aren't you just writing C at this point
+Kind of, but also kind of not. The data structures side of our code doesn't look like Javascript at all.
+No one writes code like this. However, if you look at our parser, checker and binder. It looks...pretty
+normal. It doesn't take a huge mental leap to mentally substitute `node.kind` with `kindOf(node)`.
+
+One cool think about typescript is that we can use type level trickery to create distinct typescript
+types for each type of index that we store.
+
+The actual ast code in tsno looks more like this
+
+```js
+// sharedUint16Column helpers are just thin type wrappers over
+// new Uint16Array(new SharedArrayBuffer(MAX_NODES))
+const kind = sharedUint16Column<Node, SyntaxKind>('kind', MAX_NODES)
+const flags = sharedUint32Column<Node, NodeFlags>('flags', MAX_NODES)
+const pos = sharedUint32Column<Node, number>('pos', MAX_NODES)
+const end = sharedUint32Column<Node, number>('end', MAX_NODES)
+const parent = sharedUint32Column<Node, Node>('parent', MAX_NODES)
+const a = sharedUint32Column<Node, number>('a', MAX_NODES)
+const b = sharedUint32Column<Node, number>('b', MAX_NODES)
+const c = sharedUint32Column<Node, number>('c', MAX_NODES)
+
+type Node<Marker = unknown> = Branded<number, 'Node'> & Marker
+const NO_NODE: 0 = 0
+type OptionalNode<Marker = unknown> = Node<Marker> | typeof NO_NODE
+type NodeList<Item = unknown> = Branded<number, 'NodeList'> & {
+  readonly '~item'?: Item
+}
+const EMPTY_LIST = 1 as NodeList<never>
+```
+
+Most of the compiler just deals with getters and setters, which are typed correctly, even if the
+actual columns store numbers. The type checker code will look very familiar to someone who's worked
+on the typescript compiler. It's almost a line by line port.
+
