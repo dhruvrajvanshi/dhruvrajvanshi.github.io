@@ -4,25 +4,21 @@ The Typescript team managed to port tsc to go and got a 10x faster compiler. 2x 
 *But what about parallelism?* You say. *Isn't Javascript single threaded?*
 No. No it's not and I'm tired of pretending it is. In nodejs, we have [node:worker_threads](https://nodejs.org/api/worker_threads.html) API. They can share data using [SharedArrayBuffer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/SharedArrayBuffer) objects. In any case, the most interesting speedups for me came from data structures, not parallelism.
 
-So, how does it work? Without getting too deep into how compilers work, the central data structure in typescript compiler is the AST. It's a tree representation of a source file. A SourceFile object holds an array of Statement objects. An IfStatement object holds a condition expression, a trueBranch Statement object and an optional falseBranch StatementObject
-```ts
+So, how does it work? Without getting too deep into how compilers work, the central data structure in typescript compiler is the AST. It's a tree representation of a source file. A SourceFile object holds an array of Node objects. An IfStatement object holds a condition expression, a trueBranch Statement object and an optional falseBranch StatementObject
+```js
 interface SourceFile {
-  statements: Statement[]
+  statements: Node[]
 }
 
-// discriminated union of all specific statement types
-interface Statement {
+// discriminated union of all specific interfaces that extend nodes
+interface Node {
   kind: SyntaxKind;
 }
-interface IfStatement extends Statement {
+interface IfStatement extends Node {
   kind: SyntaxKind.IfStatement
-  condition: Expression
-  trueBranch: Statement
-  falseBranch?: Statement
-}
-
-interface Expression {
-  kind: SyntaxKind
+  condition: Node
+  trueBranch: Node
+  falseBranch?: Node
 }
 
 enum SyntaxKind {
@@ -30,4 +26,130 @@ enum SyntaxKind {
   Block,
   // and so on
 }
+```
+Now, when we have a source file in memory, typescript compiler keeps track of a lot of these Node objects all with different shapes depending on what their kind is.
+A simplified view of the type checker is a switch statement over the node kind and traversing over all these objects and running checking on them
+
+```js
+function checkSourceFile(sourceFile: SourceFile) {
+  for (const stmt of sourceFile.statements)
+    checkStatement(stmt)
+}
+
+function checkStatement(stmt: Node) {
+  switch (stmt.kind) {
+    case SyntaxKind.IfStatement: {
+      const conditionType = checkExpression(stmt.condition)
+      if (!isBooleanLikeType(conditionType)) {
+        reportError("If condition must be a boolean like type")
+      }
+
+    }
+    // and so on for other types
+  }
+}
+```
+This is fine from a logical perspective, but when the JS runtime has to execute `checkStatement`, it doesn't really know about what stmt is and what stmt.kind is. so the actual code it generates would be something like this
+
+```js
+function checkStatement(stmt) {
+  if (!stmt) throw new Error('TypeError: stmt has no property named kind')
+
+  const kind = __runtimeGetProperty(stmt, 'kind')
+  if (!kind) throw new Error('TypeError: stmt has no property named kind')
+
+  switch (kind) {
+    case __runtimeGetProperty(SyntaxKind, "IfStatement"):
+      const conditionType = checkExpression(__runtimeGetProperty(stmt, "condition"))
+      // omitting the rest. but there's a lot of hash map lookups for seemingly simple code
+  }
+}
+
+
+function __runtimeGetProperty(obj, key) {
+  // obj[key] is looking up key in the object's hash map
+  // we go up the prototype chain till we find an object which actually has key
+  // an actual engine also will have to deal with calling `getter` properties and other
+  // error checking
+  while (obj && !__runtimeHashMapLookup(obj, key)) {
+    obj = Object.getPrototypeOf(obj)
+  }
+  return __runtimeHashMapLookup(obj, key)
+}
+```
+object.property access is JS is not a simple operation. It's checking for the runtime type of the value, doing hash map lookups by string, potentially walking up the prototype chain and all sorts of other things that JS langauge semantics forces the runtime to do. On top of that, each object is something that the garbage collector has to keep track of.
+Now JS engines are amazing at converting all of this into something that runs fast enough. But they aren't magic. If you give them objects, they'll deal with object semantics, prototypes, GC and all of that complicated stuff. However, if you give them numbers, especially small ones, they'll do the same `add`/ `sub`/`mul` instructions that a C or Go compiler emits.
+
+## Enter the arena
+The core idea of ts-no is this. Instead of writing `node.kind`, let's write `kindOf(node)`. Instead of writing `stmt.condition`, let's write `conditionOf(stmt)`
+
+Our checker looks pretty much the same except for the superficial differences
+```js
+function checkStatement(stmt) {
+  switch (kindOf(stmt)) {
+    case SyntaxKind.IfStatement: {
+      const conditionType = checkExpression(conditionOf(stmt))
+      if (!isBooleanLikeType(conditionType)) {
+        reportError("If condition must be a boolean like type")
+      }
+
+    }
+    // and so on for other types
+  }
+}
+
+```
+
+How does this help? Well it doesn't if you still use an object for storing ast nodes.
+`nodeKind(node)` will still do `node.kind` inside. But, we don't really have to store nodes
+as objects at all.
+
+```js
+// a node id is a number that indexes into these arrays.
+// we pass around node ids instead of node objects. we store each node's data in these
+// arrays
+type NodeId = number
+
+const enum SyntaxKind {
+  IfStmt = 1,
+  Block = 2,
+  // and so on
+}
+
+// all these arrays are pushed to at the same time.
+// their lengths are always the same. You can look up for child1 of
+// NodeId=n by doing `child1[n]`
+// the meaning of child1/child2/child3 depends on the SyntaxKind of that node
+const kinds: SyntaxKind[] = []
+const child1: NodeId[] = []
+const child2: NodeId[] = []
+const child3: NodeId[] = []
+
+function createIfStatement(condition, condition, trueBranch, falseBranch) {
+  const id = kinds.length;
+  kinds.push(SyntaxKind.IfStmt)
+  child1.push(condition)
+  child2.push(trueBranch)
+  child3.push(falseBranch)
+}
+
+function conditionOf(node) {
+  return child1[node]
+}
+```
+
+Think about the number of JS objects we're dealing with now. Previously, a large file would allocate
+hudreds of thousands of objects per file. Now, we have just 4.
+
+Going even further, we don't really need to store these in JS arrays at all. JS arrays can store any
+object within them, so the garbage collector still has to trace through the whole array.
+
+Instead, we can use a `UInt32Array`. From the JS engine's POV, a `UInt32Array` is just an opaque
+slab of memory which doesn't contain any JS objects.
+
+```js
+const kinds = new UInt32Array()
+const child1 = new UInt32Array()
+const child2 = new UInt32Array()
+const child3 = new UInt32Array()
 ```
