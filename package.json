@@ -14,7 +14,7 @@
     "typescript": "^5.8.3"
   },
   "volta": {
-    "node": "24.4.1"
+    "node": "26.15.1"
   },
   "keywords": [],
   "license": "MIT",
